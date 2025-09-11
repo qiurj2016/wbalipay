@@ -397,15 +397,24 @@ public class WeiboAdsClient {
         }
     }
 
+    /**
+     * 获取广告计划详情
+     * @param adId 广告计划ID
+     * @param accessToken 访问令牌
+     * @return 广告计划详情
+     * @throws WeiboAdsException API调用异常
+     */
     public AdPlan getAdPlanDetail(Long adId, String accessToken) throws WeiboAdsException {
         String url = "https://api.biz.weibo.com/v3/ads/" + adId;
 
+        // 创建请求
         Request request = new Request.Builder()
                 .url(url)
                 .get()
                 .addHeader("Authorization", "Bearer " + accessToken)
                 .build();
 
+        // 执行请求
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 throw new WeiboAdsException("获取广告计划详情失败: " + response.message());
@@ -419,7 +428,18 @@ public class WeiboAdsClient {
             String responseString = responseBody.string();
             logger.info("广告计划详情响应: {}", responseString);
 
-            return objectMapper.readValue(responseString, AdPlan.class);
+            // 解析响应 - 注意API返回的是包含data字段的包装对象
+            Map<String, Object> responseMap = objectMapper.readValue(responseString, new TypeReference<Map<String, Object>>() {});
+
+            if (responseMap.containsKey("data")) {
+                // 提取data字段中的广告计划信息
+                Object data = responseMap.get("data");
+                String dataJson = objectMapper.writeValueAsString(data);
+                return objectMapper.readValue(dataJson, AdPlan.class);
+            } else {
+                // 如果没有data字段，直接解析整个响应
+                return objectMapper.readValue(responseString, AdPlan.class);
+            }
         } catch (IOException e) {
             throw new WeiboAdsException("HTTP请求异常: " + e.getMessage());
         }

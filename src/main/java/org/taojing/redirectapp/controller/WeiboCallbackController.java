@@ -165,8 +165,7 @@ public class WeiboCallbackController {
         request.setDeliverySpeed(adPlan.getDeliverySpeed());
 
         // 设置投放范围
-        List<Integer> deliverScope = new ArrayList<>();
-        deliverScope.add(adPlan.getDeliverScope());
+        List<Integer> deliverScope = new ArrayList<>(adPlan.getDeliverScope());
         request.setDeliverScope(deliverScope);
 
         // 创建标的对象，包含所有必要字段
