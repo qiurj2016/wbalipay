@@ -5,12 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.view.RedirectView;
 import org.taojing.redirectapp.WeiboAdsClient;
 import org.taojing.redirectapp.exception.WeiboAdsException;
 import org.taojing.redirectapp.vo.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +35,7 @@ public class WeiboCallbackController {
      * {"accessToken":"ad556d09ad5cbc0e896731381fc7536e","expiresIn":86400,"refreshToken":"ra5034536b24b262c9f70a76275d290c","refreshExpiresIn":7776000,"tokenType":"Bearer","createTime":1757565265161,"accessTokenExpiring":false,"refreshTokenExpiring":false}
      * http://666.dgtaojing.com/wb/ads/simple-list?token=a66b82c01733e4ba11a13d6a0f56ffc9
      * http://666.dgtaojing.com/wb/ads/test-universe-url?token=a66b82c01733e4ba11a13d6a0f56ffc9&adId=123&universeUrl
-     * http://666.dgtaojing.com/wb/ads
+     * http://666.dgtaojing.com/wb/ads/enhanced-universe-url
      * http://666.dgtaojing.com/wb/ads
      */
 
@@ -47,43 +49,253 @@ public class WeiboCallbackController {
     }
 
     /**
-     * 测试修改 universe_url
-     * @param token 访问令牌
-     * @param adId 广告计划ID
-     * @param universeUrl 新的 universe_url
-     * @return 测试结果
+     * 增强版修改 universe_url 的接口
+     * 专门处理修改不生效的问题
      */
-    @GetMapping("/ads/test-universe-url")
-    public Object testUpdateUniverseUrl(
+    @GetMapping("/ads/enhanced-universe-url")
+    public Object enhancedUpdateUniverseUrl(
             @RequestParam String token,
             @RequestParam Long adId,
             @RequestParam String universeUrl,
-            @RequestParam String directUrl,
-            @RequestParam String name) {
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String directUrl) {
 
         try {
-            // 创建编辑请求
-            EditAdRequest request = new EditAdRequest();
+            logger.info("增强版修改 universe_url 请求: adId={}, universeUrl={}, name={}, directUrl={}",
+                    adId, universeUrl, name, directUrl);
 
-            // 创建标的对象
-            Subject subject = new Subject();
-            subject.setUniverseUrl(universeUrl);
-            subject.setDirectUrl(directUrl);
-            subject.setName(name);
-            request.setSubject(subject);
+            // 1. 获取广告计划详情
+            AdPlan adPlan = weiboAdsClient.getAdPlanDetail(adId, token);
+            logger.info("广告计划当前详情: {}", objectMapper.writeValueAsString(adPlan));
 
-            // 调用API编辑广告计划
-            Map<String, Object> response = weiboAdsClient.editAdPlan(adId, token, request);
+            // 2. 检查广告计划状态
+            if (adPlan.getEffectiveStatus() == 6) {
+                logger.warn("广告计划状态为投放完成(6)，可能需要先暂停计划才能修改");
+                // 尝试暂停广告计划
+                boolean paused = pauseAdPlan(adId, token);
+                if (!paused) {
+                    Map<String,Object> map = new HashMap<>();
+                    map.put("success",false);
+                    map.put("message", "广告计划处于投放完成状态，且暂停失败");
+                    return map;
+                }
+            }
 
-            Map<String,Object> map = new HashMap<>();
-            map.put("success",true);
-            map.put("message","universe_url 修改成功");
-            map.put("data",response);
-            return map;
-        } catch (WeiboAdsException e) {
+            // 3. 构建完整的编辑请求
+            EditAdRequest request = createCompleteEditRequest(adPlan, universeUrl, name, directUrl);
+
+            // 4. 记录完整的请求参数
+            String requestJson = objectMapper.writeValueAsString(request);
+            logger.info("完整编辑请求: {}", requestJson);
+
+            // 5. 调用API编辑广告计划
+            Map<String, Object> response = weiboAdsClient.editAdPlanEnhanced(adId, token, request);
+
+            // 6. 验证修改是否成功
+            if (response.containsKey("id") && response.get("id").equals(adId)) {
+                // 等待一段时间后再次获取详情确认修改
+                Thread.sleep(2000); // 等待2秒让修改生效
+
+                AdPlan updatedAdPlan = weiboAdsClient.getAdPlanDetail(adId, token);
+                String actualUniverseUrl = updatedAdPlan.getSubject().getUniverseUrl();
+
+                if (universeUrl.equals(actualUniverseUrl)) {
+                    logger.info("universe_url 修改确认成功: {}", actualUniverseUrl);
+                    Map<String,Object> map = new HashMap<>();
+                    map.put("success",true);
+                    map.put("message", "universe_url 修改成功");
+                    map.put("actual_universe_url", actualUniverseUrl);
+                    map.put("data", updatedAdPlan);
+
+                    return map;
+                } else {
+                    logger.warn("universe_url 修改未生效。期望: {}, 实际: {}", universeUrl, actualUniverseUrl);
+
+                    // 尝试其他方法修改
+                    return tryAlternativeUpdateMethods(adId, token, universeUrl, adPlan);
+                }
+            } else {
+                logger.error("API返回成功但未包含预期的ID: {}", response);
+                Map<String,Object> map = new HashMap<>();
+                map.put("success",false);
+                map.put("message", "API返回成功但未包含预期的ID");
+                map.put("response", response);
+                return map;
+            }
+        } catch (Exception e) {
+            logger.error("修改 universe_url 失败: {}", e.getMessage(), e);
             Map<String,Object> map = new HashMap<>();
             map.put("success",false);
-            map.put("message","universe_url 修改失败: " + e.getMessage());
+            map.put("message", "修改 universe_url 失败: " + e.getMessage());
+            return map;
+        }
+    }
+
+    /**
+     * 暂停广告计划
+     */
+    private boolean pauseAdPlan(Long adId, String token) {
+        try {
+            EditAdRequest request = new EditAdRequest();
+            request.setEffectiveStatus(2); // 2表示暂停
+
+            Map<String, Object> response = weiboAdsClient.editAdPlanEnhanced(adId, token, request);
+            return response.containsKey("id") && response.get("id").equals(adId);
+        } catch (Exception e) {
+            logger.error("暂停广告计划失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 创建完整的编辑请求
+     */
+    private EditAdRequest createCompleteEditRequest(AdPlan adPlan, String universeUrl, String name, String directUrl) {
+        EditAdRequest request = new EditAdRequest();
+
+        // 设置所有必填字段
+        request.setName(StringUtils.hasText(name) ? name : adPlan.getName());
+        request.setCampaignId(adPlan.getCampaignId());
+        request.setObjective(adPlan.getObjective());
+        request.setDailyBudget(adPlan.getDailyBudget());
+        request.setBidAmount(adPlan.getBidAmount());
+        request.setBillingType(adPlan.getBillingType());
+        request.setOptimizationGoal(adPlan.getOptimizationGoal());
+        request.setDeliveryType(adPlan.getDeliveryType());
+        request.setDeliverySpeed(adPlan.getDeliverySpeed());
+
+        // 设置投放范围
+        List<Integer> deliverScope = new ArrayList<>();
+        deliverScope.add(adPlan.getDeliverScope());
+        request.setDeliverScope(deliverScope);
+
+        // 创建标的对象，包含所有必要字段
+        Subject subject = new Subject();
+        subject.setObjType(adPlan.getSubject().getObjType());
+        subject.setObjUrl(adPlan.getSubject().getObjUrl());
+        subject.setAppType(adPlan.getSubject().getAppType());
+        subject.setAppId(adPlan.getSubject().getAppId());
+        subject.setIsAppStoreDirect(adPlan.getSubject().getIsAppStoreDirect());
+        subject.setAppWm(adPlan.getSubject().getAppWm());
+        subject.setDirectUrl(StringUtils.hasText(directUrl) ? directUrl : adPlan.getSubject().getDirectUrl());
+        subject.setDownloadUrl(adPlan.getSubject().getDownloadUrl());
+        subject.setIsDirect(adPlan.getSubject().getIsDirect());
+        subject.setDirectType(adPlan.getSubject().getDirectType());
+        subject.setConvertMonitorType(adPlan.getSubject().getConvertMonitorType());
+        subject.setMonitorApi(adPlan.getSubject().getMonitorApi());
+
+        // 设置要修改的 universe_url
+        subject.setUniverseUrl(universeUrl);
+
+        request.setSubject(subject);
+
+        return request;
+    }
+
+    /**
+     * 尝试其他方法修改 universe_url
+     */
+    private Object tryAlternativeUpdateMethods(Long adId, String token, String universeUrl, AdPlan adPlan) {
+        try {
+            logger.info("尝试替代方法修改 universe_url");
+
+            // 方法1: 只修改 universe_url，不修改其他字段
+            EditAdRequest minimalRequest = new EditAdRequest();
+            Subject subject = new Subject();
+            subject.setUniverseUrl(universeUrl);
+            minimalRequest.setSubject(subject);
+
+            Map<String, Object> response = weiboAdsClient.editAdPlanEnhanced(adId, token, minimalRequest);
+
+            if (response.containsKey("id") && response.get("id").equals(adId)) {
+                Thread.sleep(2000);
+                AdPlan updatedAdPlan = weiboAdsClient.getAdPlanDetail(adId, token);
+                String actualUniverseUrl = updatedAdPlan.getSubject().getUniverseUrl();
+
+                if (universeUrl.equals(actualUniverseUrl)) {
+                    Map<String,Object> map = new HashMap<>();
+                    map.put("success",false);
+                    map.put("message", "使用最小请求修改 universe_url 成功");
+                    map.put("actual_universe_url", actualUniverseUrl);
+                    return map;
+                }
+            }
+
+            // 方法2: 尝试使用不同的字段组合
+            return tryDifferentFieldCombinations(adId, token, universeUrl, adPlan);
+
+        } catch (Exception e) {
+            logger.error("替代方法修改 universe_url 失败: {}", e.getMessage());
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",false);
+            map.put("message", "所有修改方法均失败: " + e.getMessage());
+            return map;
+        }
+    }
+
+    /**
+     * 尝试不同的字段组合
+     */
+    private Object tryDifferentFieldCombinations(Long adId, String token, String universeUrl, AdPlan adPlan) {
+        try {
+            logger.info("尝试不同的字段组合修改 universe_url");
+
+            // 组合1: 只修改 universe_url 和 direct_url
+            EditAdRequest request1 = new EditAdRequest();
+            Subject subject1 = new Subject();
+            subject1.setUniverseUrl(universeUrl);
+            subject1.setDirectUrl(adPlan.getSubject().getDirectUrl());
+            request1.setSubject(subject1);
+
+            Map<String, Object> response1 = weiboAdsClient.editAdPlanEnhanced(adId, token, request1);
+
+            if (response1.containsKey("id") && response1.get("id").equals(adId)) {
+                Thread.sleep(2000);
+                AdPlan updatedAdPlan = weiboAdsClient.getAdPlanDetail(adId, token);
+                String actualUniverseUrl = updatedAdPlan.getSubject().getUniverseUrl();
+
+                if (universeUrl.equals(actualUniverseUrl)) {
+                    Map<String,Object> map = new HashMap<>();
+                    map.put("success",true);
+                    map.put("message", "使用 universe_url + direct_url 组合修改成功");
+                    map.put("actual_universe_url", actualUniverseUrl);
+                    return map;
+                }
+            }
+
+            // 组合2: 修改 universe_url 和 obj_url
+            EditAdRequest request2 = new EditAdRequest();
+            Subject subject2 = new Subject();
+            subject2.setUniverseUrl(universeUrl);
+            subject2.setObjUrl(adPlan.getSubject().getObjUrl());
+            request2.setSubject(subject2);
+
+            Map<String, Object> response2 = weiboAdsClient.editAdPlanEnhanced(adId, token, request2);
+
+            if (response2.containsKey("id") && response2.get("id").equals(adId)) {
+                Thread.sleep(2000);
+                AdPlan updatedAdPlan = weiboAdsClient.getAdPlanDetail(adId, token);
+                String actualUniverseUrl = updatedAdPlan.getSubject().getUniverseUrl();
+
+                if (universeUrl.equals(actualUniverseUrl)) {
+                    Map<String,Object> map = new HashMap<>();
+                    map.put("success",true);
+                    map.put("message", "使用 universe_url + obj_url 组合修改成功");
+                    map.put("actual_universe_url", actualUniverseUrl);
+                    return map;
+                }
+            }
+
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",false);
+            map.put("message", "所有字段组合尝试均失败");
+            return map;
+
+        } catch (Exception e) {
+            logger.error("字段组合尝试失败: {}", e.getMessage());
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",false);
+            map.put("message", "字段组合尝试失败: " + e.getMessage());
             return map;
         }
     }

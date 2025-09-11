@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.stereotype.Component;
 import org.taojing.redirectapp.config.WeiboAdsConfig;
 import org.taojing.redirectapp.exception.WeiboAdsException;
+import org.taojing.redirectapp.vo.AdPlan;
 import org.taojing.redirectapp.vo.AdsListResponse;
 import org.taojing.redirectapp.vo.EditAdRequest;
 import org.taojing.redirectapp.vo.WeiboToken;
@@ -324,6 +325,103 @@ public class WeiboAdsClient {
             String errorMsg = "HTTP请求异常: " + e.getMessage();
             logger.error(errorMsg);
             throw new WeiboAdsException(errorMsg);
+        }
+    }
+
+    /**
+     * 编辑广告计划（增强版）
+     * @param adId 广告计划ID
+     * @param accessToken 访问令牌
+     * @param request 编辑请求参数
+     * @return 编辑结果
+     * @throws WeiboAdsException API调用异常
+     */
+    public Map<String, Object> editAdPlanEnhanced(Long adId, String accessToken, EditAdRequest request) throws WeiboAdsException {
+        String url = "https://api.biz.weibo.com/v3/ads/" + adId;
+
+        try {
+            // 将请求对象转换为JSON字符串
+            String requestJson = objectMapper.writeValueAsString(request);
+            logger.info("编辑广告计划请求: URL={}, Body={}", url, requestJson);
+
+            // 创建请求体
+            RequestBody body = RequestBody.create(
+                    requestJson,
+                    MediaType.parse("application/json")
+            );
+
+            // 创建请求
+            Request httpRequest = new Request.Builder()
+                    .url(url)
+                    .put(body)
+                    .addHeader("Authorization", "Bearer " + accessToken)
+                    .addHeader("Content-Type", "application/json")
+                    .build();
+
+            // 执行请求
+            try (Response response = httpClient.newCall(httpRequest).execute()) {
+                // 记录完整的响应信息
+                logger.info("响应状态码: {}", response.code());
+                logger.info("响应头: {}", response.headers());
+
+                ResponseBody responseBody = response.body();
+                if (responseBody == null) {
+                    String errorMsg = "响应体为空";
+                    logger.error(errorMsg);
+                    throw new WeiboAdsException(errorMsg);
+                }
+
+                String responseString = responseBody.string();
+                logger.info("编辑广告计划响应: {}", responseString);
+
+                // 解析响应
+                Map<String, Object> result = objectMapper.readValue(responseString, new TypeReference<Map<String, Object>>() {});
+
+                // 检查响应中是否包含错误信息
+                if (result.containsKey("code") && !result.get("code").equals(0)) {
+                    String errorMsg = "API返回错误: " + result.get("message");
+                    logger.error(errorMsg);
+                    throw new WeiboAdsException(errorMsg);
+                }
+
+                return result;
+            }
+        } catch (JsonProcessingException e) {
+            String errorMsg = "构建请求参数失败: " + e.getMessage();
+            logger.error(errorMsg);
+            throw new WeiboAdsException(errorMsg);
+        } catch (IOException e) {
+            String errorMsg = "HTTP请求异常: " + e.getMessage();
+            logger.error(errorMsg);
+            throw new WeiboAdsException(errorMsg);
+        }
+    }
+
+    public AdPlan getAdPlanDetail(Long adId, String accessToken) throws WeiboAdsException {
+        String url = "https://api.biz.weibo.com/v3/ads/" + adId;
+
+        Request request = new Request.Builder()
+                .url(url)
+                .get()
+                .addHeader("Authorization", "Bearer " + accessToken)
+                .build();
+
+        try (Response response = httpClient.newCall(request).execute()) {
+            if (!response.isSuccessful()) {
+                throw new WeiboAdsException("获取广告计划详情失败: " + response.message());
+            }
+
+            ResponseBody responseBody = response.body();
+            if (responseBody == null) {
+                throw new WeiboAdsException("响应体为空");
+            }
+
+            String responseString = responseBody.string();
+            logger.info("广告计划详情响应: {}", responseString);
+
+            return objectMapper.readValue(responseString, AdPlan.class);
+        } catch (IOException e) {
+            throw new WeiboAdsException("HTTP请求异常: " + e.getMessage());
         }
     }
 }
