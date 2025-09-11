@@ -1,44 +1,50 @@
 package org.taojing.redirectapp;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
 import org.taojing.redirectapp.config.WeiboAdsConfig;
 import org.taojing.redirectapp.exception.WeiboAdsException;
+import org.taojing.redirectapp.vo.AdsListResponse;
 import org.taojing.redirectapp.vo.WeiboToken;
 
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+@Component
 public class WeiboAdsClient {
     private final WeiboAdsConfig config;
     private final OkHttpClient httpClient;
     private final ObjectMapper objectMapper;
 
+    private static final Logger logger = LoggerFactory.getLogger(WeiboAdsClient.class);
+
+    @Autowired
     public WeiboAdsClient(WeiboAdsConfig config) {
         this.config = config;
         this.httpClient = new OkHttpClient();
         this.objectMapper = new ObjectMapper();
     }
 
-    /**
-     * 构建授权URL
-     * @param scope 权限范围，如 "ads_read,ads_management,ads_insight"
-     * @param state 自定义参数，用于防止CSRF攻击
-     * @return 完整的授权URL
-     */
+    // 保留原有的方法，但确保使用this.config获取配置
     public String buildAuthorizationUrl(String scope, String state) {
         try {
             return String.format("%s?client_id=%s&redirect_uri=%s&response_type=code&state=%s&scope=%s",
                     config.getAuthUrl(),
                     config.getClientId(),
-                    URLEncoder.encode(config.getRedirectUri(), StandardCharsets.UTF_8.name()),
-                    URLEncoder.encode(state, StandardCharsets.UTF_8.name()),
-                    URLEncoder.encode(scope, StandardCharsets.UTF_8.name()));
+                    java.net.URLEncoder.encode(config.getRedirectUri(), java.nio.charset.StandardCharsets.UTF_8.name()),
+                    java.net.URLEncoder.encode(state, java.nio.charset.StandardCharsets.UTF_8.name()),
+                    java.net.URLEncoder.encode(scope, java.nio.charset.StandardCharsets.UTF_8.name()));
         } catch (Exception e) {
             throw new RuntimeException("构建授权URL失败", e);
         }
@@ -163,5 +169,97 @@ public class WeiboAdsClient {
         Map<String, String> headers = new HashMap<>();
         headers.put("Authorization", "Bearer " + token.getAccessToken());
         return headers;
+    }
+
+    /**
+     * 获取广告计划列表
+     * @param accessToken 访问令牌
+     * @param params 查询参数
+     * @return 广告计划列表响应
+     * @throws WeiboAdsException API调用异常
+     */
+    public AdsListResponse getAdsList(String accessToken, Map<String, Object> params) throws WeiboAdsException {
+        // 构建URL
+        HttpUrl.Builder urlBuilder = HttpUrl.parse("https://api.biz.weibo.com/v3/ads").newBuilder();
+
+        // 添加查询参数
+        if (params != null) {
+            for (Map.Entry<String, Object> entry : params.entrySet()) {
+                if (entry.getValue() != null) {
+                    if (entry.getValue() instanceof List) {
+                        // 处理数组参数
+                        List<?> list = (List<?>) entry.getValue();
+                        for (Object item : list) {
+                            urlBuilder.addQueryParameter(entry.getKey(), String.valueOf(item));
+                        }
+                    } else {
+                        urlBuilder.addQueryParameter(entry.getKey(), String.valueOf(entry.getValue()));
+                    }
+                }
+            }
+        }
+
+        String requestUrl = urlBuilder.build().toString();
+        logger.info("请求微博广告API: {}", requestUrl);
+
+        // 创建请求
+        Request request = new Request.Builder()
+                .url(urlBuilder.build())
+                .get()
+                .addHeader("Authorization", "Bearer " + accessToken)
+                .build();
+
+        // 执行请求
+        try (Response response = httpClient.newCall(request).execute()) {
+            if (!response.isSuccessful()) {
+                String errorMsg = "获取广告计划列表失败: " + response.message();
+                logger.error(errorMsg);
+                throw new WeiboAdsException(errorMsg);
+            }
+
+            ResponseBody responseBody = response.body();
+            if (responseBody == null) {
+                String errorMsg = "响应体为空";
+                logger.error(errorMsg);
+                throw new WeiboAdsException(errorMsg);
+            }
+
+            String responseString = responseBody.string();
+
+            // 记录原始响应到日志（JSON格式）
+            logger.info("微博广告API响应: {}", responseString);
+
+            // 解析响应
+            AdsListResponse adsListResponse = objectMapper.readValue(responseString, AdsListResponse.class);
+
+            // 记录解析后的响应到日志（JSON格式）
+            try {
+                String jsonResponse = objectMapper.writeValueAsString(adsListResponse);
+                logger.info("解析后的广告计划列表响应: {}", jsonResponse);
+            } catch (JsonProcessingException e) {
+                logger.warn("无法将响应转换为JSON字符串: {}", e.getMessage());
+            }
+
+            return adsListResponse;
+        } catch (IOException e) {
+            String errorMsg = "HTTP请求异常: " + e.getMessage();
+            logger.error(errorMsg, e);
+            throw new WeiboAdsException(errorMsg);
+        }
+    }
+    /**
+     * 获取广告计划列表（简化版）
+     * @param accessToken 访问令牌
+     * @param page 页码
+     * @param pageSize 每页大小
+     * @return 广告计划列表响应
+     * @throws WeiboAdsException API调用异常
+     */
+    public AdsListResponse getAdsList(String accessToken, Integer page, Integer pageSize) throws WeiboAdsException {
+
+        Map<String,Object> map = new HashMap<>();
+        map.put("page",page);
+        map.put("page_size",pageSize);
+        return getAdsList(accessToken, map);
     }
 }
