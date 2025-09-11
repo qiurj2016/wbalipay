@@ -7,6 +7,7 @@ import java.util.List;
 @Data
 public class Subject {
     private Long id;
+    private String name;
     private Long adId;
     private Long customerId;
     private Integer objType;
@@ -32,4 +33,7 @@ public class Subject {
     private String monitorMiniProgramId;
     private List<String> monitorMiniProgramMacro;
     private Long assetCommodityId;
+    private String monitorAssetsId;
+    private String urlH5;
+    private Integer commodityType;
 }

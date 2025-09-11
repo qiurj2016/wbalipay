@@ -9,10 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.view.RedirectView;
 import org.taojing.redirectapp.WeiboAdsClient;
 import org.taojing.redirectapp.exception.WeiboAdsException;
-import org.taojing.redirectapp.vo.AdsListResponse;
-import org.taojing.redirectapp.vo.CallbackRequest;
-import org.taojing.redirectapp.vo.CallbackResult;
-import org.taojing.redirectapp.vo.WeiboToken;
+import org.taojing.redirectapp.vo.*;
 
 import java.util.HashMap;
 import java.util.List;
@@ -32,12 +29,12 @@ public class WeiboCallbackController {
      * https://api.biz.weibo.com/oauth/authorize?client_id=20250910710940100&redirect_uri=https%3A%2F%2F666.dgtaojing.com%2Fwb%2Fmapi%2Fcallback&response_type=code&state=custom_state_param&scope=ads_read%2Cads_management%2Cads_insight
 
      * http://666.dgtaojing.com/wb/mapi/callback
-     * http://666.dgtaojing.com/wb/mapi/token?code=
-     * {"accessToken":"a66b82c01733e4ba11a13d6a0f56ffc9","expiresIn":86400,
-     * "refreshToken":"r17dad4610aec0a494059cb9b7391c8c","refreshExpiresIn":7776000,
-     * "tokenType":"Bearer","createTime":1757491588587,"accessTokenExpiring":false,
-     * "refreshTokenExpiring":false}
+     * http://666.dgtaojing.com/wb/mapi/token?code=cfa4ae2751885246967cf5dcb0129bf2
+     * {"accessToken":"ad556d09ad5cbc0e896731381fc7536e","expiresIn":86400,"refreshToken":"ra5034536b24b262c9f70a76275d290c","refreshExpiresIn":7776000,"tokenType":"Bearer","createTime":1757565265161,"accessTokenExpiring":false,"refreshTokenExpiring":false}
      * http://666.dgtaojing.com/wb/ads/simple-list?token=a66b82c01733e4ba11a13d6a0f56ffc9
+     * http://666.dgtaojing.com/wb/ads/test-universe-url?token=a66b82c01733e4ba11a13d6a0f56ffc9&adId=123&universeUrl
+     * http://666.dgtaojing.com/wb/ads
+     * http://666.dgtaojing.com/wb/ads
      */
 
     @Autowired(required=true)
@@ -50,9 +47,158 @@ public class WeiboCallbackController {
     }
 
     /**
+     * 测试修改 universe_url
+     * @param token 访问令牌
+     * @param adId 广告计划ID
+     * @param universeUrl 新的 universe_url
+     * @return 测试结果
+     */
+    @GetMapping("/ads/test-universe-url")
+    public Object testUpdateUniverseUrl(
+            @RequestParam String token,
+            @RequestParam Long adId,
+            @RequestParam String universeUrl,
+            @RequestParam String directUrl,
+            @RequestParam String name) {
+
+        try {
+            // 创建编辑请求
+            EditAdRequest request = new EditAdRequest();
+
+            // 创建标的对象
+            Subject subject = new Subject();
+            subject.setUniverseUrl(universeUrl);
+            subject.setDirectUrl(directUrl);
+            subject.setName(name);
+            request.setSubject(subject);
+
+            // 调用API编辑广告计划
+            Map<String, Object> response = weiboAdsClient.editAdPlan(adId, token, request);
+
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",true);
+            map.put("message","universe_url 修改成功");
+            map.put("data",response);
+            return map;
+        } catch (WeiboAdsException e) {
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",false);
+            map.put("message","universe_url 修改失败: " + e.getMessage());
+            return map;
+        }
+    }
+
+    /**
+     * 编辑广告计划
+     * @param adId 广告计划ID
+     * @param token 访问令牌
+     * @param request 编辑请求
+     * @return 编辑结果
+     */
+    @PutMapping("/ads/{adId}")
+    public Object editAdPlan(
+            @PathVariable Long adId,
+            @RequestParam String token,
+            @RequestBody EditAdRequest request) {
+
+        try {
+            // 记录请求参数
+            String requestJson = objectMapper.writeValueAsString(request);
+            logger.info("收到编辑广告计划请求，adId: {}, 参数: {}", adId, requestJson);
+
+            // 调用API编辑广告计划
+            Map<String, Object> response = weiboAdsClient.editAdPlan(adId, token, request);
+
+            // 记录成功响应
+            String responseJson = objectMapper.writeValueAsString(response);
+            logger.info("编辑广告计划成功: {}", responseJson);
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",true);
+            map.put("data",response);
+            return map;
+        } catch (WeiboAdsException e) {
+            // 记录错误响应
+            Map<String,Object> errorResponse = new HashMap<>();
+            errorResponse.put("success",false);
+            errorResponse.put("message",e.getMessage());
+
+            try {
+                String errorJson = objectMapper.writeValueAsString(errorResponse);
+                logger.error("编辑广告计划失败: {}", errorJson);
+            } catch (JsonProcessingException ex) {
+                logger.error("编辑广告计划失败，且无法转换为JSON: {}", e.getMessage());
+            }
+
+            return errorResponse;
+        } catch (JsonProcessingException e) {
+            Map<String,Object> errorResponse = new HashMap<>();
+            errorResponse.put("success",false);
+            errorResponse.put("message","处理请求参数失败: " + e.getMessage());
+
+            logger.error("处理请求参数失败: {}", e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    /**
+     * 专门用于修改 universe_url 的接口
+     * @param adId 广告计划ID
+     * @param token 访问令牌
+     * @param universeUrl 新的 universe_url
+     * @return 编辑结果
+     */
+    @PutMapping("/ads/{adId}/universe-url")
+    public Object updateUniverseUrl(
+            @PathVariable Long adId,
+            @RequestParam String token,
+            @RequestParam String universeUrl,
+            @RequestParam String directUrl) {
+
+        try {
+            logger.info("收到修改 universe_url 请求，adId: {}, universeUrl: {}", adId, universeUrl);
+
+            // 创建编辑请求
+            EditAdRequest request = new EditAdRequest();
+
+            // 创建标的对象
+            Subject subject = new Subject();
+            subject.setUniverseUrl(universeUrl);
+            subject.setDirectUrl(directUrl);
+            request.setSubject(subject);
+
+            // 调用API编辑广告计划
+            Map<String, Object> response = weiboAdsClient.editAdPlan(adId, token, request);
+
+            // 记录成功响应
+            String responseJson = objectMapper.writeValueAsString(response);
+            logger.info("修改 universe_url 成功: {}", responseJson);
+
+            Map<String,Object> map = new HashMap<>();
+            map.put("success",true);
+            map.put("data",response);
+
+            return map;
+        } catch (Exception e) {
+            // 记录错误响应
+            Map<String,Object> errorResponse = new HashMap<>();
+            errorResponse.put("success",false);
+            errorResponse.put("message",e.getMessage());
+
+            try {
+                String errorJson = objectMapper.writeValueAsString(errorResponse);
+                logger.error("修改 universe_url 失败: {}", errorJson);
+            } catch (JsonProcessingException ex) {
+                logger.error("修改 universe_url 失败，且无法转换为JSON: {}", e.getMessage());
+            }
+
+            return errorResponse;
+        }
+    }
+
+    /**
      * 获取广告计划列表
      */
-    @GetMapping("/list")
+    @GetMapping("/ads/list")
     public Object getAdsList(
             @RequestParam String token,
             @RequestParam(required = false, defaultValue = "1") Integer page,
@@ -150,7 +296,7 @@ public class WeiboCallbackController {
     public Object getSimpleAdsList(
             @RequestParam String token,
             @RequestParam(required = false, defaultValue = "1") Integer page,
-            @RequestParam(required = false, defaultValue = "2") Integer pageSize) {
+            @RequestParam(required = false, defaultValue = "20") Integer pageSize) {
 
         try {
             AdsListResponse response = weiboAdsClient.getAdsList(token, page, pageSize);

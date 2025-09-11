@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 public class CreateLink {
     public static void main(String[] args) {
         // 指定文本文件路径
-        String txtFilePath = "C:\\Users\\hp\\Desktop\\砍一刀\\code\\20250910-1.txt";
+        String txtFilePath = "C:\\Users\\hp\\Desktop\\砍一刀\\code\\20250911-2.txt";
         Path txtPath = Paths.get(txtFilePath);
         Path outputDir = txtPath.getParent();
 

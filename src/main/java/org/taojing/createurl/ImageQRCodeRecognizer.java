@@ -22,7 +22,7 @@ public class ImageQRCodeRecognizer {
     private static final String[] SUPPORTED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp", "gif"};
 
     public static void main(String[] args) {
-        String directoryPath = "C:\\Users\\hp\\Desktop\\砍一刀\\code\\0910";
+        String directoryPath = "C:\\Users\\hp\\Desktop\\砍一刀\\code\\0911";
 
         try {
             // 获取目录下所有图片文件

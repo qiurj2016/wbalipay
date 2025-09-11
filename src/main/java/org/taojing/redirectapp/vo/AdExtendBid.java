@@ -11,4 +11,5 @@ public class AdExtendBid {
     private String createdAt;
     private String updatedAt;
     private Integer dataVersion;
+    private Double extendBudget;
 }

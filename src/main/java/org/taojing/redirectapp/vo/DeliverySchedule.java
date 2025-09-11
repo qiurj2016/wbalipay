@@ -18,4 +18,5 @@ public class DeliverySchedule {
     private Integer effectiveStatus;
     private Integer dataVersion;
     private Long customerId;
+
 }
